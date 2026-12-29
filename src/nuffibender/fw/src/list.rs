@@ -79,6 +79,32 @@ pub fn verb_send(verb: f32, wet: u16) -> u16 {
     (verb * verb * 0.8 * wet as f32) as u16
 }
 
+/// Latched gate on a CV jack (v1.2.0): every pulse switches the sound on / off, starting
+/// off. Same 0.5 V / 0.25 V hysteresis as the gate on in1, but read by the firmware, so
+/// pulses shorter than its 5 ms tick can be missed.
+#[derive(Clone, Copy, Default)]
+pub struct CvGate {
+    hi: bool,
+    open: bool,
+}
+
+impl CvGate {
+    /// `used`: a cable is in and the jack's target is `gate`. Returns: mute the wet sound.
+    pub fn muted(&mut self, used: bool, volts: f32) -> bool {
+        if !used {
+            *self = Self::default();
+            return false;
+        }
+        if !self.hi && volts > 0.5 {
+            self.hi = true;
+            self.open = !self.open;
+        } else if self.hi && volts < 0.25 {
+            self.hi = false;
+        }
+        !self.open
+    }
+}
+
 /// What a CHAOS roll does to the knobs' values.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Dice {
@@ -133,6 +159,16 @@ pub fn time_index_from_ms(ms: u32) -> u8 {
     }
     // nearer of the two neighbours, on a ratio scale
     if time_ms(lo) / target < target / time_ms(hi) { lo } else { hi }
+}
+
+/// Which of `n` pieces plays. SCRUB picks one of the `n_base` slices and nothing rolled by CHAOS
+/// leaves it: when an event cuts the buffer finer, `jitter` chooses a piece inside the picked one.
+pub fn slice_index(brk: f32, n_base: u32, n: u32, jitter: u32) -> u32 {
+    let nb = n_base.min(n).max(1);
+    let pick = ((brk * (nb - 1) as f32 + 0.5) as u32).min(nb - 1);
+    let first = pick * n / nb;
+    let span = ((pick + 1) * n / nb - first).max(1);
+    first + jitter % span
 }
 
 #[cfg(test)]
@@ -309,5 +345,75 @@ mod verb_tests {
     fn the_send_follows_the_wet_gain() {
         let (full, half) = (verb_send(1.0, 32767), verb_send(1.0, 16384));
         assert!((half as i32 - full as i32 / 2).abs() <= 2, "{full} {half}");
+    }
+}
+
+#[cfg(test)]
+mod cv_gate_tests {
+    use super::*;
+
+    #[test]
+    fn silent_until_the_first_pulse_then_each_pulse_toggles() {
+        let mut g = CvGate::default();
+        assert!(g.muted(true, 0.0));
+        assert!(!g.muted(true, 5.0));
+        assert!(!g.muted(true, 0.0));   // latched: stays open after the pulse
+        assert!(g.muted(true, 5.0));
+    }
+
+    #[test]
+    fn hysteresis_like_the_in1_gate() {
+        let mut g = CvGate::default();
+        assert!(g.muted(true, 0.4));    // below 0.5 V: no edge
+        assert!(!g.muted(true, 0.6));
+        assert!(!g.muted(true, 0.3));   // still high (above 0.25 V)
+        assert!(!g.muted(true, 0.6));   // so this is no new edge
+    }
+
+    #[test]
+    fn unused_never_mutes_and_starts_closed_again() {
+        let mut g = CvGate::default();
+        g.muted(true, 5.0);
+        assert!(!g.muted(false, 0.0));
+        assert!(g.muted(true, 0.0));
+    }
+}
+
+#[cfg(test)]
+mod slice_tests {
+    use super::slice_index;
+
+    #[test]
+    fn plain_buffer_plays_the_picked_slice() {
+        assert_eq!(slice_index(0.66, 4, 4, 0), 2);      // "3/4"
+        assert_eq!(slice_index(0.66, 4, 4, 57), 2);     // dice cannot move it
+        assert_eq!(slice_index(0.0, 4, 4, 9), 0);
+        assert_eq!(slice_index(1.0, 4, 4, 9), 3);
+    }
+
+    #[test]
+    fn subdivided_buffers_stay_inside_the_picked_slice() {
+        for n_base in 1..=64u32 {
+            for mul in [2u32, 3, 4, 8, 17, 32] {
+                let n = (n_base * mul).min(256);
+                for step in 0..=20 {
+                    let brk = step as f32 / 20.0;
+                    let pick = slice_index(brk, n_base, n_base, 0);
+                    for jitter in [0u32, 1, 5, 63, 255] {
+                        let i = slice_index(brk, n_base, n, jitter);
+                        // piece [i, i+1) of n lies inside piece [pick, pick+1) of n_base,
+                        // up to one small piece of rounding when n is not a multiple
+                        assert!(i < n);
+                        assert!(i * n_base + n_base > pick * n);
+                        assert!(i * n_base < (pick + 1) * n);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fewer_pieces_than_picked_slices() {
+        assert!(slice_index(1.0, 64, 8, 3) < 8);        // short TIME caps the count
     }
 }

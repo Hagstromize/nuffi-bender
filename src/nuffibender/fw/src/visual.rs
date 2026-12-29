@@ -411,8 +411,9 @@ impl Centre {
         let arrow = if v.speed < 0.0 { "<" } else { ">" };
         write!(r[4], "{}{}.{:02}", arrow, sp / 100, sp % 100).ok();
         if p.chaos > 0.005 { write!(r[5], "{}%", pct(p.chaos)).ok(); } else { r[5].push_str("off").ok(); }
-        let n = v.n.max(1);
-        write!(r[6], "slice {}/{}", ((p.brk * (n - 1) as f32).round() as u32).min(n - 1) + 1, n).ok();
+        // the hand-picked slice: a CHAOS split does not change the number
+        let n = crate::bender::repeats_n(p.repeats).min(v.n).max(1);
+        write!(r[6], "slice {}/{}", list::slice_index(p.brk, n, n, 0) + 1, n).ok();
         if p.corrupt > 0.005 {
             let short = match p.ctype { Corrupt::Decimate => "dec", Corrupt::Dropout => "drop", Corrupt::Destroy => "dest", Corrupt::Filter => "filt" };
             write!(r[7], "{}% {}", pct(p.corrupt), short).ok();

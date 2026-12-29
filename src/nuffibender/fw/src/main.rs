@@ -53,6 +53,8 @@ struct App {
     params: Params,
     cv_v: f32,
     cv_patched: bool,
+    /// latched gates of in2 / in3 (CV target `gate`)
+    cv_gates: [list::CvGate; 2],
     in0_min: i32,
     in0_max: i32,
     /// out3 stopwatch (as in Nuffi Grain): touch starts it, letting go sets TIME
@@ -92,6 +94,7 @@ fn params_from(opts: &Opts, cv: [i32; 4], jack: u8, touch: &[u8]) -> (Params, f3
             CvTarget::Damage => corrupt += v * 0.2,
             CvTarget::Verb => verb += v * 0.2,
             CvTarget::Decay => decay += v * 0.2,
+            CvTarget::Gate => {} // latched in the tick handler
         }
     }
     let held_by = |t: CvTarget| (patched(CV_JACK) && opts.extra.cv2.value == t)
@@ -103,7 +106,7 @@ fn params_from(opts: &Opts, cv: [i32; 4], jack: u8, touch: &[u8]) -> (Params, f3
         mix: held_by(CvTarget::Mix),
     };
     let cl = |x: f32| x.max(0.0).min(1.0);
-    let in1 = list::in1_use(opts.extra.in1.value == In1Mode::Clock, patched(IN1_JACK));
+    let in1 = list::in1_use(opts.extra.in1.value != In1Mode::Gate, patched(IN1_JACK));
     let touch_frz = !patched(IN3_JACK) && touch[IN3_JACK] >= TOUCH_THRESHOLD;
     (Params {
         time: cl(time),
@@ -118,9 +121,11 @@ fn params_from(opts: &Opts, cv: [i32; 4], jack: u8, touch: &[u8]) -> (Params, f3
         // a patched in1 in clock mode; unpatched TIME is free (seconds, out3 stopwatch)
         clock: if in1.clock { ClockSrc::External } else { ClockSrc::Internal },
         window: k(opts.extra.window.value),
+        grid: opts.extra.in1.value == In1Mode::Grid,
         order: opts.bender.order.value,
         // latched gate: only while a cable is in in1 (unpatched = sound always on)
         gate: in1.gate,
+        mute: false, // set in the tick handler
         scrub_cv: held.scrub,
         held,
         verb: cl(verb),
@@ -157,7 +162,12 @@ fn tick_handler(app: &Mutex<RefCell<App>>) {
                 }
             }
         }
-        let (params, cv_v, cv_on) = params_from(&app.ui.opts, cv, jack, &touch);
+        let (mut params, cv_v, cv_on) = params_from(&app.ui.opts, cv, jack, &touch);
+        let targets = [(CV_JACK, app.ui.opts.extra.cv2.value), (IN3_JACK, app.ui.opts.extra.cv3.value)];
+        for (i, (jn, target)) in targets.into_iter().enumerate() {
+            let used = target == CvTarget::Gate && jack & (1 << jn) != 0;
+            params.mute |= app.cv_gates[i].muted(used, cv[jn] as f32 / COUNTS_PER_V);
+        }
         app.params = params;
         app.cv_v = cv_v;
         app.cv_patched = cv_on;
@@ -173,7 +183,7 @@ fn main() -> ! {
     let spiflash = SPIFlash0::new(peripherals.SPIFLASH_CTRL, SPIFLASH_BASE, SPIFLASH_SZ_BYTES);
 
     tiliqua_fw::handlers::logger_init(serial);
-    info!("Hello from Tiliqua NUFFI BENDER v1.1.0!");
+    info!("Hello from Tiliqua NUFFI BENDER v1.2.0!");
 
     let bootinfo = unsafe { bootinfo::BootInfo::from_addr(BOOTINFO_BASE) }.expect("invalid bootinfo");
     let modeline = bootinfo.modeline.maybe_override_fixed(FIXED_MODELINE, CLOCK_DVI_HZ);
@@ -198,7 +208,7 @@ fn main() -> ! {
     ui.intercept = true;
     let bender = Bender::new(peripherals.BENDER_PERIPH);
     let params = params_from(&ui.opts, [0; 4], 0, &[0; 8]).0;
-    let app = Mutex::new(RefCell::new(App { ui, bender, params, cv_v: 0.0, cv_patched: false, in0_min: i32::MAX, in0_max: i32::MIN, sw_run: false, sw_t0: 0, sw_ms: 0 }));
+    let app = Mutex::new(RefCell::new(App { ui, bender, params, cv_v: 0.0, cv_patched: false, cv_gates: Default::default(), in0_min: i32::MAX, in0_max: i32::MIN, sw_run: false, sw_t0: 0, sw_ms: 0 }));
 
     let dl = &peripherals.DELAYLN_L;
     let line_l = DLine::new(dl.base().read().base().bits(), dl.size().read().size_samples().bits(),

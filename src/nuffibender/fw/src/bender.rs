@@ -8,8 +8,9 @@
 
 use crate::pac;
 use crate::options::*;
-use crate::clock::ext_timeout;
-use crate::list::{hold, verb_send, Dice, Held};
+use crate::clock::{ext_timeout, phase_correction, Tempo};
+pub use crate::clock::{clock_ratio, CLOCK_RATIOS};
+use crate::list::{hold, slice_index, verb_send, Dice, Held};
 use micromath::F32Ext;
 use pac::constants::*;
 
@@ -33,10 +34,14 @@ pub struct Params {
     pub ctype: Corrupt,
     pub freeze: bool,
     pub clock: ClockSrc,
+    /// external clock with gaps: free-run on its grid instead of counting pulses
+    pub grid: bool,
     pub window: f32,
     pub order: Order,
     /// in2 is a latched gate: the wet sound is only heard while the gate is latched open
     pub gate: bool,
+    /// a CV jack with target `gate` is latched closed: the wet sound is muted
+    pub mute: bool,
     /// SCRUB comes from a CV: take a new slice position at every repeat, not only per buffer
     pub scrub_cv: bool,
     /// parameters steered by a patched CV: CHAOS, ORDER and freeze leave them alone
@@ -62,7 +67,6 @@ pub enum BreakAct {
     #[default]
     None,
     Split,
-    Jump,
     Stutter,
     AudioRate,
     Silence,
@@ -81,7 +85,7 @@ impl BendAct {
 impl BreakAct {
     pub fn label(self) -> &'static str {
         match self {
-            BreakAct::None => "", BreakAct::Split => "SPLIT", BreakAct::Jump => "JUMP",
+            BreakAct::None => "", BreakAct::Split => "SPLIT", 
             BreakAct::Stutter => "STUTTER", BreakAct::AudioRate => "AUDIO RATE",
             BreakAct::Silence => "SILENCE", BreakAct::Past => "PAST",
         }
@@ -151,6 +155,9 @@ pub struct View {
 }
 
 pub struct Bender {
+    tempo: Tempo,
+    /// grid mode: what is added to the running buffer to meet the pulses
+    corr: i32,
     regs: pac::BENDER_PERIPH,
     rng: fastrand::Rng,
     last_ticks: u16,
@@ -187,17 +194,10 @@ pub fn time_s(t: f32) -> f32 {
     T_MAX_S * (1.0f32 / 1280.0).powf(t.max(0.0).min(1.0))
 }
 
-/// External clock: TIME picks a division / multiplication.
-pub const CLOCK_RATIOS: [(u32, u32); 9] = [(16, 1), (8, 1), (4, 1), (2, 1), (1, 1), (1, 2), (1, 3), (1, 4), (1, 8)];
-
-pub fn clock_ratio(t: f32) -> (u32, u32) {
-    CLOCK_RATIOS[((t.max(0.0).min(1.0) * 8.0).round() as usize).min(8)]
-}
-
 pub fn ratio_label(r: (u32, u32)) -> &'static str {
     match r {
-        (16, 1) => "/16", (8, 1) => "/8", (4, 1) => "/4", (2, 1) => "/2", (1, 1) => "x1",
-        (1, 2) => "x2", (1, 3) => "x3", (1, 4) => "x4", _ => "x8",
+        (16, 1) => "/16", (8, 1) => "/8", (4, 1) => "/4", (3, 1) => "/3", (2, 1) => "/2", (1, 1) => "x1",
+        (1, 2) => "x2", (1, 3) => "x3", (1, 4) => "x4", (1, 6) => "x6", _ => "x8",
     }
 }
 
@@ -228,6 +228,8 @@ impl Bender {
             n_base: 1,
             drop_left: 0.0,
             drop_gap: 0.0,
+            tempo: Tempo::new(),
+            corr: 0,
             last_edges: 0,
             edge_age_s: 99.0,
             m_time: (u32::MAX, 48000),
@@ -281,8 +283,7 @@ impl Bender {
         }
         if slice {
             match r.usize(0..zones) {
-                0 => { plan.slice = r.u32(1..64); plan.break_act = BreakAct::Jump; }
-                1 => { plan.rep_mul = 2; plan.slice = r.u32(0..2); plan.break_act = BreakAct::Split; }
+                0 | 1 => { plan.rep_mul = 2; plan.slice = r.u32(0..2); plan.break_act = BreakAct::Split; }
                 2 => { plan.rep_mul = r.u32(2..=4); plan.slice = r.u32(0..64); plan.break_act = BreakAct::Stutter; }
                 3 => { plan.duty = 1.0 - 0.9 * r.f32(); plan.break_act = BreakAct::Silence; }
                 4 => { plan.rep_mul = r.u32(8..=32); plan.slice = r.u32(0..256); plan.break_act = BreakAct::AudioRate; }
@@ -298,9 +299,8 @@ impl Bender {
         let mut n = (self.n_base * plan.rep_mul).min(t / MIN_SLICE).max(1);
         if n > 256 { n = 256; }
         let len = (t / n).max(MIN_SLICE);
-        // BREAK picks the slice by hand, a CHAOS jump moves away from it
-        let manual = ((p.brk * (n - 1) as f32).round() as u32).min(n - 1);
-        let (slice, duty) = ((manual + plan.slice) % n, plan.duty);
+        // SCRUB picks the slice by hand; CHAOS stays inside it
+        let (slice, duty) = (slice_index(p.brk, self.n_base, n, plan.slice), plan.duty);
         // whole buffers further back (BREAK "past"), as far as the line holds
         let room = (BUF_SIZE_SAMPLES as u32).saturating_sub(2 * t + 4096);
         let past = (plan.past * t).min(room / t * t);
@@ -315,15 +315,19 @@ impl Bender {
         if edges != self.last_edges {
             self.last_edges = edges;
             self.edge_age_s = 0.0;
+            self.tempo.push(self.regs.s_interval().read().bits().max(1));
         } else {
             self.edge_age_s += dt;
         }
         let interval = self.regs.s_interval().read().bits().max(1);
         let ext = p.clock == ClockSrc::External;
         let (div, mul) = clock_ratio(p.time);
-        let period = if ext {
-            (interval as u64 * div as u64 / mul as u64).max(MIN_SLICE as u64)
-                .min((T_MAX_S * FS) as u64) as u32
+        let step = if ext && p.grid { self.tempo.grid() } else { None };
+        let period = if let Some(g) = step {
+            (g as u64 * div as u64 / mul as u64).min((T_MAX_S * FS) as u64).max(MIN_SLICE as u64) as u32
+        } else if ext {
+            self.tempo.period(div, mul).unwrap_or((interval as u64 * div as u64 / mul as u64) as u32)
+                .max(MIN_SLICE).min((T_MAX_S * FS) as u32)
         } else {
             if self.m_time.0 != p.time.to_bits() {
                 self.m_time = (p.time.to_bits(), (time_s(p.time) * FS) as u32);
@@ -341,7 +345,25 @@ impl Bender {
         self.n_base = repeats_n(p.repeats);
         // slices follow the nominal length; the engine's free-run timeout gets some slack on an
         // external clock, so that it only fires when an edge is really missing
-        let timeout = if ext { ext_timeout(interval, div, mul, (T_MAX_S * FS) as u32).max(self.period) } else { self.period };
+        // (dividing: the longest recent interval, so no extra tick falls between two edges;
+        // multiplying: the mean, which gives even sub-buffers)
+        let base = if mul == 1 { self.tempo.longest(div) } else { self.tempo.period(1, 1) }.unwrap_or(interval);
+        let timeout = if ext { ext_timeout(base, div, mul, (T_MAX_S * FS) as u32).max(self.period) } else { self.period };
+        // grid: a fresh buffer starts uncorrected; every pulse says how far off it runs
+        if self.regs.s_counts().read().ticks().bits() != self.last_ticks {
+            self.corr = 0;
+        }
+        let timeout = match step {
+            Some(g) => {
+                if self.edge_age_s == 0.0 {
+                    // read on average half a control period after the edge
+                    let since = self.regs.s_since().read().bits();
+                    self.corr = phase_correction(since, (dt * FS * 0.5) as u32, g.min(self.period));
+                }
+                self.period.saturating_add_signed(self.corr)
+            }
+            None => timeout,
+        };
         self.regs.period().write(|w| unsafe { w.value().bits(timeout) });
 
         // --- MACRO dice: a tick happened -> the slice for the next one ---
@@ -509,13 +531,13 @@ impl Bender {
             }
         }
 
-        let (sdiv, sync) = if ext { (div.min(255) as u8, true) } else { (1u8, false) };
+        let (sdiv, sync) = if ext && step.is_none() { (div.min(255) as u8, true) } else { (1u8, false) };
         self.regs.flags().write(|w| unsafe {
             w.freeze().bit(p.freeze)
              .apply_wrap().bit(p.scrub_cv)
              .hard_win().bit(hard)
              .filt_mode().bits(filt)
-             .drop().bit(drop)
+             .drop().bit(drop || p.mute)
              .sync_en().bit(sync)
              .sync_div().bits(sdiv)
              .gate_en().bit(p.gate)
@@ -546,7 +568,7 @@ impl Bender {
             break_act: self.cur.break_act,
             dropping: self.drop_left > 0.0,
             ext_ok: self.edge_age_s < 4.0 * (r.s_interval().read().bits().max(1) as f32 / FS).max(0.05),
-            gate_closed: p.gate && r.s_gate().read().bits() & 1 == 0,
+            gate_closed: p.mute || (p.gate && r.s_gate().read().bits() & 1 == 0),
         }
     }
 }

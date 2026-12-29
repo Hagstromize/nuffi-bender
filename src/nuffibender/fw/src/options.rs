@@ -33,9 +33,11 @@ pub enum ClockSrc {
 #[derive(Default, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr, Serialize, Deserialize)]
 #[strum(serialize_all = "kebab-case")]
 pub enum In1Mode {
-    #[default]
     Gate,
+    #[default]
     Clock,
+    /// a clock with gaps: run on the step behind it
+    Grid,
 }
 
 /// End-of-chain degradation (CORRUPT).
@@ -82,6 +84,8 @@ pub enum CvTarget {
     Damage,
     Verb,
     Decay,
+    /// latched gate, see `list::CvGate` (last: saved settings keep their meaning)
+    Gate,
 }
 
 /// In which order the slices of a buffer are played (one step per repeat).
