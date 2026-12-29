@@ -808,8 +808,8 @@ class NuffiBenderSoc(TiliquaSoc):
     module_docstring = sys.modules[__name__].__doc__
 
     bitstream_help = BitstreamHelp(
-        brief="v1.0.0 circuit-bent buffer + round view",
-        io_left=['audio in', 'gate (latched)', 'cv speed', 'cv slices, touch frz',
+        brief="v1.1.0 circuit-bent buffer + round view",
+        io_left=['audio in', 'gate / clock in', 'cv speed', 'cv slices, touch frz',
                  'audio out', 'audio out', 'clock out', 'repeat, touch: time'],
         io_right=['navigate menu', '', 'video out', '', '', '']
     )

@@ -359,8 +359,8 @@ fn draw_hub<D: DrawTarget<Color = HI8>>(d: &mut D, ctr: Point, rim: i32, spin: i
 pub const CENTRE_ROWS: usize = 12;
 pub const ROW_LABELS: [&str; CENTRE_ROWS] = ["", "time", "mix", "slices", "speed", "chaos", "scrub", "damage", "order", "verb", "decay", ""];
 
-/// Setup page: rows 1..7 under the title.
-pub const SETUP_LABELS: [&str; CENTRE_ROWS] = ["", "type", "window", "freeze", "in2", "in3", "save", "", "", "", "", ""];
+/// Setup page: rows 1..8 under the title.
+pub const SETUP_LABELS: [&str; CENTRE_ROWS] = ["", "type", "window", "freeze", "in1", "in2", "in3", "save", "", "", "", ""];
 
 #[derive(Clone, Default, PartialEq)]
 pub struct Centre {
@@ -382,9 +382,10 @@ impl Centre {
         r[1].push_str(o.bender.ctype.value.into()).ok();
         write!(r[2], "{}%", o.extra.window.value).ok();
         r[3].push_str(if p.freeze { "on" } else { "off" }).ok();
-        r[4].push_str(o.extra.cv2.value.into()).ok();
-        r[5].push_str(o.extra.cv3.value.into()).ok();
-        r[6].push_str(match saved { None => "press", Some(true) => "saved", Some(false) => "failed" }).ok();
+        r[4].push_str(o.extra.in1.value.into()).ok();
+        r[5].push_str(o.extra.cv2.value.into()).ok();
+        r[6].push_str(o.extra.cv3.value.into()).ok();
+        r[7].push_str(match saved { None => "press", Some(true) => "saved", Some(false) => "failed" }).ok();
         s
     }
 

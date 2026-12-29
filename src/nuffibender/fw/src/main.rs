@@ -38,8 +38,8 @@ const COUNTS_PER_V: f32 = 4000.0;
 const TOUCH_THRESHOLD: u8 = 150;
 /// in3: CV (patched) or touch freeze while held (unpatched)
 const IN3_JACK: usize = 3;
-/// in1: clock input; a cable here switches to the external clock
-const CLK_IN_JACK: usize = 1;
+/// in1: latched gate or clock input (setup row `in1`)
+const IN1_JACK: usize = 1;
 const CV_JACK: usize = 2;
 
 static I2C0_BUS: StaticCell<I2cBus<I2c0>> = StaticCell::new();
@@ -103,6 +103,7 @@ fn params_from(opts: &Opts, cv: [i32; 4], jack: u8, touch: &[u8]) -> (Params, f3
         mix: held_by(CvTarget::Mix),
     };
     let cl = |x: f32| x.max(0.0).min(1.0);
+    let in1 = list::in1_use(opts.extra.in1.value == In1Mode::Clock, patched(IN1_JACK));
     let touch_frz = !patched(IN3_JACK) && touch[IN3_JACK] >= TOUCH_THRESHOLD;
     (Params {
         time: cl(time),
@@ -114,12 +115,12 @@ fn params_from(opts: &Opts, cv: [i32; 4], jack: u8, touch: &[u8]) -> (Params, f3
         corrupt: cl(corrupt),
         ctype: opts.bender.ctype.value,
         freeze: opts.bender.freeze.value || touch_frz,
-        clock: ClockSrc::Internal, // v0.8.0: no clock input any more, TIME is tapped on out3
+        // a patched in1 in clock mode; unpatched TIME is free (seconds, out3 stopwatch)
+        clock: if in1.clock { ClockSrc::External } else { ClockSrc::Internal },
         window: k(opts.extra.window.value),
         order: opts.bender.order.value,
-        // in2 as latched gate: only while a cable is in in2 (unpatched = sound always on)
-        // v0.8.0: in1 is the latched gate (a cable in in1 = gate in use)
-        gate: patched(CLK_IN_JACK),
+        // latched gate: only while a cable is in in1 (unpatched = sound always on)
+        gate: in1.gate,
         scrub_cv: held.scrub,
         held,
         verb: cl(verb),
@@ -172,7 +173,7 @@ fn main() -> ! {
     let spiflash = SPIFlash0::new(peripherals.SPIFLASH_CTRL, SPIFLASH_BASE, SPIFLASH_SZ_BYTES);
 
     tiliqua_fw::handlers::logger_init(serial);
-    info!("Hello from Tiliqua NUFFI BENDER v1.0.0!");
+    info!("Hello from Tiliqua NUFFI BENDER v1.1.0!");
 
     let bootinfo = unsafe { bootinfo::BootInfo::from_addr(BOOTINFO_BASE) }.expect("invalid bootinfo");
     let modeline = bootinfo.modeline.maybe_override_fixed(FIXED_MODELINE, CLOCK_DVI_HZ);

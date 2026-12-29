@@ -29,6 +29,15 @@ pub enum ClockSrc {
     External,
 }
 
+/// What the cable in in1 does.
+#[derive(Default, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr, Serialize, Deserialize)]
+#[strum(serialize_all = "kebab-case")]
+pub enum In1Mode {
+    #[default]
+    Gate,
+    Clock,
+}
+
 /// End-of-chain degradation (CORRUPT).
 #[derive(Default, Clone, Copy, PartialEq, Eq, EnumIter, IntoStaticStr, Serialize, Deserialize)]
 #[strum(serialize_all = "kebab-case")]
@@ -142,7 +151,7 @@ impl Preset {
                 o.extra.window.value = 0;
             }
             Preset::ClkStutter => {
-                b.clock.value = ClockSrc::External; b.time.value = 100; b.chaos.value = 20;
+                o.extra.in1.value = In1Mode::Clock; b.time.value = 100; b.chaos.value = 20;
                 o.extra.cv3.value = CvTarget::Slices;
             }
             Preset::FrzScrub => {
@@ -228,6 +237,8 @@ pub struct ExtraOpts {
     #[option]
     pub bmode: EnumOption<BreakMode>,
     /// what the CV on in2 / in3 controls (in3 unpatched = touch freeze)
+    #[option]
+    pub in1: EnumOption<In1Mode>,
     #[option(CvTarget::Speed)]
     pub cv2: EnumOption<CvTarget>,
     #[option(CvTarget::Slices)]

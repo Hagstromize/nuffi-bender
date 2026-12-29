@@ -60,6 +60,25 @@ pub struct Held {
     pub mix: bool,
 }
 
+/// What the cable in in1 does (v1.1.0: setup row `in1`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct In1 {
+    /// TIME is a division / multiplication of the pulses on in1
+    pub clock: bool,
+    /// pulses on in1 switch the sound on / off
+    pub gate: bool,
+}
+
+pub fn in1_use(clock_mode: bool, patched: bool) -> In1 {
+    In1 { clock: patched && clock_mode, gate: patched && !clock_mode }
+}
+
+/// Reverb send (Q15). The reverb return is added behind the dry / wet mix in the gateware, so
+/// the send has to follow the wet gain: at MIX 0 nothing but the dry signal is heard (v1.1.0).
+pub fn verb_send(verb: f32, wet: u16) -> u16 {
+    (verb * verb * 0.8 * wet as f32) as u16
+}
+
 /// What a CHAOS roll does to the knobs' values.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Dice {
@@ -195,8 +214,8 @@ mod scrub_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const LEN: usize = 17;
-    fn buttons(i: usize) -> bool { i == 13 || i == 16 }
+    const LEN: usize = 18;
+    fn buttons(i: usize) -> bool { i == 13 || i == 17 }
 
     #[test]
     fn turning_moves_and_wraps() {
@@ -215,7 +234,7 @@ mod tests {
 
     #[test]
     fn press_on_a_button_fires_without_grabbing() {
-        for i in [13, 16] {
+        for i in [13, 17] {
             let s = step(i, false, 0, true, LEN, buttons);
             assert!(s.press && !s.edit, "{s:?}");
         }
@@ -226,7 +245,7 @@ mod tests {
         assert_eq!((page(0), row(0)), (0, 0));
         assert_eq!((page(10), row(10)), (0, 10));
         assert_eq!((page(11), row(11)), (1, 1));
-        assert_eq!((page(16), row(16)), (1, 6));
+        assert_eq!((page(17), row(17)), (1, 7));
     }
 
     #[test]
@@ -246,5 +265,49 @@ mod tests {
     fn millisecond_counter_may_wrap() {
         assert!(visible(false, 500, u32::MAX - 500));
         assert!(!visible(false, 5000, u32::MAX - 500));
+    }
+}
+
+#[cfg(test)]
+mod in1_tests {
+    use super::*;
+
+    #[test]
+    fn gate_mode_uses_a_patched_in1_as_gate() {
+        assert_eq!(in1_use(false, true), In1 { clock: false, gate: true });
+    }
+
+    #[test]
+    fn clock_mode_uses_a_patched_in1_as_clock_and_never_mutes() {
+        assert_eq!(in1_use(true, true), In1 { clock: true, gate: false });
+    }
+
+    #[test]
+    fn without_a_cable_time_is_free_and_the_sound_is_on() {
+        assert_eq!(in1_use(false, false), In1 { clock: false, gate: false });
+        assert_eq!(in1_use(true, false), In1 { clock: false, gate: false });
+    }
+}
+
+#[cfg(test)]
+mod verb_tests {
+    use super::*;
+
+    #[test]
+    fn mix_zero_sends_nothing_into_the_reverb() {
+        assert_eq!(verb_send(1.0, 0), 0);
+        assert_eq!(verb_send(0.5, 0), 0);
+    }
+
+    #[test]
+    fn fully_wet_keeps_the_old_send_level() {
+        assert_eq!(verb_send(1.0, 32767), (0.8f32 * 32767.0) as u16);
+        assert_eq!(verb_send(0.0, 32767), 0);
+    }
+
+    #[test]
+    fn the_send_follows_the_wet_gain() {
+        let (full, half) = (verb_send(1.0, 32767), verb_send(1.0, 16384));
+        assert!((half as i32 - full as i32 / 2).abs() <= 2, "{full} {half}");
     }
 }

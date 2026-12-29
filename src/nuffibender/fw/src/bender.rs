@@ -9,7 +9,7 @@
 use crate::pac;
 use crate::options::*;
 use crate::clock::ext_timeout;
-use crate::list::{hold, Dice, Held};
+use crate::list::{hold, verb_send, Dice, Held};
 use micromath::F32Ext;
 use pac::constants::*;
 
@@ -170,7 +170,7 @@ pub struct Bender {
     m_win: (u32, u16),
     m_corr: (u32, u8, u8, u16, u16, u8, u16),
     m_mix: (u32, u16, u16),
-    m_verb: (u32, u32),
+    m_verb: (u32, u32, u16),
     // slice order table: key of what is in the bank the engine will take next, and that bank
     ord_key: u32,
     ord_bank: bool,
@@ -235,7 +235,7 @@ impl Bender {
             m_win: (u32::MAX, 5840),
             m_corr: (u32::MAX, 0, 0, 0xFFFF, 256, 0, 0),
             m_mix: (u32::MAX, 0, 32767),
-            m_verb: (u32::MAX, u32::MAX),
+            m_verb: (u32::MAX, u32::MAX, 0),
             ord_key: u32::MAX,
             ord_bank: false,
             eng_bank: false,
@@ -446,9 +446,10 @@ impl Bender {
         }
 
         // --- reverb: send from VERB, loop gain / room size / damping from DECAY ---
-        if self.m_verb != (p.verb.to_bits(), p.decay.to_bits()) {
-            self.m_verb = (p.verb.to_bits(), p.decay.to_bits());
-            let send = (p.verb * p.verb * 0.8 * 32767.0) as u16;
+        let wet = self.m_mix.2;
+        if self.m_verb != (p.verb.to_bits(), p.decay.to_bits(), wet) {
+            self.m_verb = (p.verb.to_bits(), p.decay.to_bits(), wet);
+            let send = verb_send(p.verb, wet);
             let decay = ((0.55 + 0.42 * p.decay) * 32767.0) as u16;
             let damp = ((0.85 - 0.45 * p.decay) * 32767.0) as u16;
             let sz = 0.45 + 0.55 * p.decay;

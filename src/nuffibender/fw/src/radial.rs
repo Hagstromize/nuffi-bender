@@ -9,7 +9,7 @@ use crate::list;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Time, Rpt, Mix, Bend, Brk, Corr, Ctyp, Mode, Frz, Clk, More,
-    Win, Rev, Bmod, Cv, Palt, Tral, Rset, Save, Wipe, Help, Back, Pset, Ord, Verb, Dcy, Cv3, Chaos,
+    Win, Rev, Bmod, Cv, Palt, Tral, Rset, Save, Wipe, Help, Back, Pset, Ord, Verb, Dcy, Cv3, Chaos, In1,
 }
 
 pub const RING1: [Entry; 11] = [
@@ -29,7 +29,7 @@ impl Entry {
             Entry::Frz => "FRZ", Entry::Clk => "CLK", Entry::More => "MORE",
             Entry::Win => "WIN", Entry::Rev => "REV", Entry::Bmod => "BMOD", Entry::Cv => "CV",
             Entry::Palt => "PALT", Entry::Tral => "TRAL", Entry::Rset => "RSET", Entry::Save => "SAVE",
-            Entry::Wipe => "WIPE", Entry::Help => "HELP", Entry::Back => "BACK", Entry::Pset => "PSET", Entry::Ord => "ORD", Entry::Verb => "VERB", Entry::Dcy => "DCY", Entry::Cv3 => "CV3", Entry::Chaos => "CHAO",
+            Entry::Wipe => "WIPE", Entry::Help => "HELP", Entry::Back => "BACK", Entry::Pset => "PSET", Entry::Ord => "ORD", Entry::Verb => "VERB", Entry::Dcy => "DCY", Entry::Cv3 => "CV3", Entry::Chaos => "CHAO", Entry::In1 => "IN1",
         }
     }
 
@@ -42,7 +42,7 @@ impl Entry {
             Entry::Win => "glitch window", Entry::Rev => "reverse (micro)", Entry::Bmod => "break (micro)",
             Entry::Cv => "in2 controls", Entry::Palt => "palette", Entry::Tral => "trail",
             Entry::Rset => "reset all", Entry::Save => "save", Entry::Wipe => "wipe", Entry::Help => "help",
-            Entry::Back => "back", Entry::Pset => "preset", Entry::Ord => "order", Entry::Verb => "verb", Entry::Dcy => "decay", Entry::Cv3 => "in3 controls", Entry::Chaos => "chaos",
+            Entry::Back => "back", Entry::Pset => "preset", Entry::Ord => "order", Entry::Verb => "verb", Entry::Dcy => "decay", Entry::Cv3 => "in3 controls", Entry::Chaos => "chaos", Entry::In1 => "in1 is",
         }
     }
 
@@ -67,7 +67,7 @@ impl Entry {
             Entry::Brk => &o.bender.brk, Entry::Corr => &o.bender.corrupt, Entry::Ctyp => &o.bender.ctype,
             Entry::Mode => &o.bender.mode, Entry::Frz => &o.bender.freeze, Entry::Clk => &o.bender.clock,
             Entry::Win => &o.extra.window, Entry::Rev => &o.extra.reverse, Entry::Bmod => &o.extra.bmode,
-            Entry::Cv => &o.extra.cv2, Entry::Cv3 => &o.extra.cv3, Entry::Ord => &o.bender.order, Entry::Verb => &o.bender.verb, Entry::Dcy => &o.bender.decay, Entry::Save => &o.extra.save, Entry::Wipe => &o.extra.wipe,
+            Entry::In1 => &o.extra.in1, Entry::Cv => &o.extra.cv2, Entry::Cv3 => &o.extra.cv3, Entry::Ord => &o.bender.order, Entry::Verb => &o.bender.verb, Entry::Dcy => &o.bender.decay, Entry::Save => &o.extra.save, Entry::Wipe => &o.extra.wipe,
             Entry::Palt => &o.view.palette, Entry::Tral => &o.view.trail, Entry::Pset => &o.extra.preset,
             Entry::More | Entry::Help | Entry::Back | Entry::Rset => return None,
         })
@@ -80,7 +80,7 @@ impl Entry {
             Entry::Brk => &mut o.bender.brk, Entry::Corr => &mut o.bender.corrupt, Entry::Ctyp => &mut o.bender.ctype,
             Entry::Mode => &mut o.bender.mode, Entry::Frz => &mut o.bender.freeze, Entry::Clk => &mut o.bender.clock,
             Entry::Win => &mut o.extra.window, Entry::Rev => &mut o.extra.reverse, Entry::Bmod => &mut o.extra.bmode,
-            Entry::Cv => &mut o.extra.cv2, Entry::Cv3 => &mut o.extra.cv3, Entry::Ord => &mut o.bender.order, Entry::Verb => &mut o.bender.verb, Entry::Dcy => &mut o.bender.decay, Entry::Save => &mut o.extra.save, Entry::Wipe => &mut o.extra.wipe,
+            Entry::In1 => &mut o.extra.in1, Entry::Cv => &mut o.extra.cv2, Entry::Cv3 => &mut o.extra.cv3, Entry::Ord => &mut o.bender.order, Entry::Verb => &mut o.bender.verb, Entry::Dcy => &mut o.bender.decay, Entry::Save => &mut o.extra.save, Entry::Wipe => &mut o.extra.wipe,
             Entry::Palt => &mut o.view.palette, Entry::Tral => &mut o.view.trail, Entry::Pset => &mut o.extra.preset,
             Entry::More | Entry::Help | Entry::Back | Entry::Rset => return None,
         })
@@ -161,9 +161,9 @@ impl Radial {
 /// Direct control: the encoder moves through the list in the centre. Turn = select, press =
 /// grab, turn = change, press = let go. Freeze and save react to the press itself.
 /// Page 1 (preset + 11 rows) plays, page 2 (from `Ctyp` on) is the setup page.
-pub const LIST: [Entry; 17] = [
+pub const LIST: [Entry; 18] = [
     Entry::Pset, Entry::Time, Entry::Mix, Entry::Rpt, Entry::Bend, Entry::Chaos, Entry::Brk, Entry::Corr, Entry::Ord, Entry::Verb, Entry::Dcy,
-    Entry::Ctyp, Entry::Win, Entry::Frz, Entry::Cv, Entry::Cv3, Entry::Save,
+    Entry::Ctyp, Entry::Win, Entry::Frz, Entry::In1, Entry::Cv, Entry::Cv3, Entry::Save,
 ];
 
 pub struct ListSel {
